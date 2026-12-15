@@ -1,5 +1,7 @@
 # iglo-remote
 
+<img src="docs/logo/iglo-remote-icon.svg" alt="The Iglo Remote logo" width="96">
+
 This Go module runs video jobs for [Iglo-OS](https://github.com/NickBevers/iglo-os).
 
 * [`iglo-videotools`](docs/video-tools.md) runs in a Proxmox container.
@@ -47,6 +49,12 @@ too, pass the path to its worker unit beside `install.sh`.
 ```sh
 go test ./shrink -run '^TestUnitKeepsEachKindOnOneWritableMount$' -args -worker-unit "$UNIT_PATH"
 ```
+
+## Logo
+
+The logo is in [docs/logo](docs/logo). `iglo-remote-icon.svg` is the app icon
+on its dark square. `iglo-remote-mark.svg` is the mark alone, in the current
+text colour.
 
 ## License
 
