@@ -1,0 +1,15 @@
+# A systemd user service: iglo-encoder works only while you are idle, and
+# stops its encode when you come back. Install with docs/remote-encoder.md.
+[Unit]
+Description=Iglo-OS remote encoder for 4K Shrink jobs
+After=network-online.target
+
+[Service]
+ExecStart=%h/.local/bin/iglo-encoder run
+Restart=on-failure
+RestartSec=30
+Nice=10
+IOSchedulingClass=idle
+
+[Install]
+WantedBy=default.target
