@@ -152,7 +152,10 @@ func newService(dir, root string, configure func(*Service)) (*Service, error) {
 	if s.state.AutoAnime != "" && s.state.AutoAnime != "standard" && s.state.AutoAnime != "high" {
 		return nil, errors.New("invalid automatic shrink profile")
 	}
-	for _, j := range s.state.Jobs {
+	for i := range s.state.Jobs {
+		// A borrowed job saved while queued belongs to the local GPU again.
+		s.state.Jobs[i].giveBack()
+		j := s.state.Jobs[i]
 		if ValidatePath(j.Path) != nil || !ValidProfile(j.Profile) || (j.Profile == Upscale && j.Encoder != "remote") || !validID(j.ID) || (j.Encoder != "" && j.Encoder != "remote" && j.Encoder != "local") {
 			return nil, ErrInvalid
 		}
@@ -965,6 +968,7 @@ func (s *Service) finish(ctx context.Context, job Job, result int64, err error) 
 		if job.State != "queued" {
 			job.FinishedAt = time.Now()
 		}
+		job.giveBack()
 		s.state.Jobs[i] = job
 	}
 	if job.State != "done" {
@@ -973,6 +977,10 @@ func (s *Service) finish(ctx context.Context, job Job, result int64, err error) 
 		}
 	}
 	s.emit("shrink")
+	if job.State == "queued" {
+		// A job back from the paired encoder can run locally at once.
+		signal(s.wake)
+	}
 	s.mu.Unlock()
 	// Refresh after each completed file so changed metadata and saved bytes show
 	// at once. This includes the title containing the job.
