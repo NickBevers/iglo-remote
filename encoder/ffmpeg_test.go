@@ -35,7 +35,7 @@ echo result > "$last"
 	if err := f.Encode(context.Background(), job, probe("hevc", "yuv420p10le"), "source.mkv", out, func(v float64) { seen = append(seen, v) }); err != nil {
 		t.Fatal(err)
 	}
-	if len(seen) != 2 || seen[0] != 0.5 || seen[1] != 1 {
+	if len(seen) != 2 || seen[0] != 0.5 || seen[1] != 0.99 {
 		t.Fatalf("progress %v", seen)
 	}
 	data, _ := os.ReadFile(args)
@@ -45,6 +45,29 @@ echo result > "$last"
 	}
 	if _, err := os.Stat(out); err != nil {
 		t.Fatal("no result")
+	}
+}
+
+// With subtitles that wrote nothing yet, FFmpeg prints out_time_us=N/A. The
+// frame count gives the progress then, as found on a 4K film with 15
+// subtitle tracks.
+func TestEncodeReportsProgressFromFrames(t *testing.T) {
+	f := fakeFFmpeg(t, `echo frame=8631
+echo out_time_us=N/A
+echo progress=continue
+for last; do :; done
+echo result > "$last"
+`, "")
+	p := probe("hevc", "yuv420p10le")
+	p.Streams[0].AvgRate = "24000/1001"
+	var seen []float64
+	out := filepath.Join(t.TempDir(), "result.mkv")
+	job := shrink.RemoteJob{ID: strings.Repeat("a", 32), Kind: "series", Profile: "high"}
+	if err := f.Encode(context.Background(), job, p, "source.mkv", out, func(v float64) { seen = append(seen, v) }); err != nil {
+		t.Fatal(err)
+	}
+	if len(seen) != 1 || seen[0] < 0.249 || seen[0] > 0.251 {
+		t.Fatalf("progress %v", seen)
 	}
 }
 
