@@ -4,6 +4,8 @@ import (
 	"math"
 	"strings"
 	"testing"
+
+	"github.com/NickBevers/iglo-remote/encode"
 )
 
 // progressBlock is one -progress block as Jellyfin FFmpeg 7.1.4 prints it.
@@ -18,7 +20,7 @@ func TestReadProgress(t *testing.T) {
 	read := func(p Probe, stream string) []float64 {
 		t.Helper()
 		got := []float64{}
-		if err := readProgress(strings.NewReader(stream), p, func(v float64) { got = append(got, v) }); err != nil {
+		if err := encode.ReadProgress(strings.NewReader(stream), p, func(v float64) { got = append(got, v) }); err != nil {
 			t.Fatal(err)
 		}
 		return got

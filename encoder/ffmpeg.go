@@ -1,7 +1,6 @@
 package encoder
 
 import (
-	"bufio"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -12,7 +11,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 
 	"github.com/NickBevers/iglo-remote/encode"
@@ -126,22 +124,17 @@ func (f FFmpeg) Encode(ctx context.Context, job remoteproto.RemoteJob, probe enc
 	if err := cmd.Start(); err != nil {
 		return err
 	}
-	duration := probe.VideoDuration()
-	scanner := bufio.NewScanner(stdout)
-	for scanner.Scan() {
-		value, ok := strings.CutPrefix(scanner.Text(), "out_time_us=")
-		if !ok || duration <= 0 {
-			continue
-		}
-		if us, err := strconv.ParseFloat(value, 64); err == nil && us > 0 {
-			progress(min(us/1e6/duration, 1))
-		}
-	}
+	// Subtitle and font streams can keep out_time_us at N/A, so this falls
+	// back to frames, the same as the worker.
+	scanErr := encode.ReadProgress(stdout, probe, progress)
 	if err := cmd.Wait(); err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
 		return fmt.Errorf("ffmpeg failed: %v: %s", err, stderr.String())
+	}
+	if scanErr != nil {
+		return scanErr
 	}
 	return nil
 }
