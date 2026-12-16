@@ -12,6 +12,13 @@ func Verify(src, out Probe, kind string) error { return VerifyFor(src, out, kind
 // VerifyFor checks a result of profile against its source. An Upscale result
 // has the 4K size of UpscaleSize instead of the source's.
 func VerifyFor(src, out Probe, kind, profile string) error {
+	return VerifyJob(src, out, kind, profile, false)
+}
+
+// VerifyJob is VerifyFor for a job that may drop the source's dynamic HDR
+// layers, when the user chose so. The result must then be plain HDR10 with
+// the source's static metadata.
+func VerifyJob(src, out Probe, kind, profile string, dropDynamicHDR bool) error {
 	if reason := src.UnsupportedReason(); reason != "" {
 		return errors.New(reason)
 	}
@@ -56,11 +63,19 @@ func VerifyFor(src, out Probe, kind, profile string) error {
 	if video.Codec != "hevc" || video.Depth() != 10 || video.Width != width || video.Height != height {
 		return errors.New("HEVC Main10 verification failed")
 	}
-	if sourceVideo.DolbyVision() {
-		return errors.New("Dolby Vision is not supported")
-	}
-	if src.HDR10Plus || src.NeedsFrameCheck() {
+	if src.NeedsFrameCheck() {
 		return errors.New("HDR10+ is not supported")
+	}
+	if src.DynamicHDR() != "" {
+		switch {
+		case !dropDynamicHDR || !src.CanDropDynamicHDR():
+			if sourceVideo.DolbyVision() {
+				return errors.New("Dolby Vision is not supported")
+			}
+			return errors.New("HDR10+ is not supported")
+		case video.DolbyVision() || out.HDR10Plus || out.NeedsFrameCheck():
+			return errors.New("dynamic HDR removal verification failed")
+		}
 	}
 	if err := verifyHDR(sourceVideo, video); err != nil {
 		return err

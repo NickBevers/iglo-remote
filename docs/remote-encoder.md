@@ -82,8 +82,11 @@ stops FFmpeg and releases the job. A later lease for the same job resumes
 the download. A different lease clears old downloads. The encoder also
 clears downloads older than two days.
 
-Shrink uses HEVC Main10 with NVENC, preset p7 and VBR. Standard uses CQ 28
-and High uses CQ 26. Upscale uses CQ 26 after scaling with libplacebo on
+Shrink uses HEVC Main10 with NVENC, preset p7 and VBR. Standard uses CQ 28,
+High uses CQ 26 and Ultra uses CQ 24. Only the PC runs Ultra: on 4K HDR
+samples of Suzume, CQ 24 scored 98.7 to 99.7 in VMAF 4K against 98.1 to
+99.4 for CQ 26, at 25 to 30% more size (16 December 2026). No matching QSV
+setting was measured. Upscale uses CQ 26 after scaling with libplacebo on
 Vulkan. The binary includes the Anime4K shaders for anime.
 
 ## Protocol
@@ -111,10 +114,11 @@ stays empty.
 |---|---|
 | `Iglo-Encoder-Protocol` | Protocol number, currently `1` |
 | `Iglo-Encoder-Version` | Encoder build version, or `dev` for a local build |
-| `Iglo-Encoder-Profiles` | Comma-separated profile names, currently `standard,high,upscale` |
+| `Iglo-Encoder-Profiles` | Comma-separated profile names, currently `standard,high,ultra,upscale` |
 
 The worker treats a request as legacy only when all three headers are
 absent. An older encoder can run exactly `standard`, `high` and `upscale`.
+Ultra jobs wait for an encoder that names `ultra`.
 An older worker ignores the headers and offers the first waiting remote
 job. The encoder still checks the job before downloading it.
 

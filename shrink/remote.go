@@ -293,7 +293,7 @@ func (s *Service) RunLocal(id string) error {
 	defer s.mu.Unlock()
 	// Upscaling needs the paired encoder's GPU, so those jobs stay with it.
 	i := slices.IndexFunc(s.state.Jobs, func(j Job) bool {
-		return j.ID == id && j.State == "queued" && j.Encoder == "remote" && j.Profile != Upscale
+		return j.ID == id && j.State == "queued" && j.Encoder == "remote" && !RemoteOnly(j.Profile)
 	})
 	if i < 0 {
 		return ErrInvalid

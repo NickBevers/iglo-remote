@@ -258,7 +258,7 @@ func TestVerifyHDR(t *testing.T) {
 	if err := Verify(hlg, result, "anime"); err == nil {
 		t.Fatal("HLG turned SDR accepted")
 	}
-	// Dolby Vision never passes, even when its HDR10 base layer would.
+	// Without the choice to drop it, Dolby Vision never passes.
 	dv := hdr10(sourceProbe())
 	dv.Streams[0].SideData = append(dv.Streams[0].SideData, SideData{Type: "DOVI configuration record"})
 	if err := Verify(dv, hdr10(resultProbe()), "anime"); err == nil {
@@ -336,5 +336,81 @@ func TestNVENCArguments(t *testing.T) {
 		if !slices.Equal(maps(ArgumentsFor(p, kind, "high", "in", "out", NVENC)), maps(ArgumentsFor(p, kind, "high", "in", "out", QSV))) {
 			t.Errorf("%s: NVENC maps streams differently from QSV", kind)
 		}
+	}
+}
+
+// dv81 is a Dolby Vision profile 8.1 source: an HDR10 picture with Dolby
+// Vision and HDR10+ data, like the Suzume remux.
+func dv81() Probe {
+	p := hdr10(sourceProbe())
+	p.Streams[0].SideData = append(p.Streams[0].SideData, SideData{Type: doviRecord, DVProfile: 8, DVCompat: 1})
+	p.HDR10Plus = true
+	return p
+}
+
+func TestDropDynamicHDR(t *testing.T) {
+	src, out := dv81(), hdr10(resultProbe())
+	if got := src.DynamicHDR(); got != "Dolby Vision and HDR10+" || !src.CanDropDynamicHDR() {
+		t.Fatalf("profile 8.1: %q %v", got, src.CanDropDynamicHDR())
+	}
+	if err := VerifyJob(src, out, "anime", Ultra, true); err != nil {
+		t.Fatal("chosen drop refused:", err)
+	}
+	if err := VerifyJob(src, out, "anime", Ultra, false); err == nil || err.Error() != "Dolby Vision is not supported" {
+		t.Fatalf("drop without the choice: %v", err)
+	}
+	plus := hdr10(sourceProbe())
+	plus.HDR10Plus = true
+	if err := VerifyJob(plus, out, "anime", High, true); err != nil {
+		t.Fatal("HDR10+ drop refused:", err)
+	}
+	// Profiles without an HDR10 base layer never pass, and neither does an
+	// unchecked PQ source.
+	for name, change := range map[string]func(*Probe){
+		"profile 5":       func(p *Probe) { p.Streams[0].SideData[2].DVProfile, p.Streams[0].SideData[2].DVCompat = 5, 0 },
+		"profile 7":       func(p *Probe) { p.Streams[0].SideData[2].DVProfile, p.Streams[0].SideData[2].DVCompat = 7, 6 },
+		"enhancement":     func(p *Probe) { p.Streams[0].SideData[2].DVEnhance = 1 },
+		"profile 8.4 HLG": func(p *Probe) { p.Streams[0].SideData[2].DVCompat = 4 },
+		"frames unknown":  func(p *Probe) { p.FramesChecked = false },
+	} {
+		p := dv81()
+		change(&p)
+		if p.CanDropDynamicHDR() {
+			t.Fatalf("%s: may drop", name)
+		}
+		if err := VerifyJob(p, out, "anime", High, true); err == nil {
+			t.Fatalf("%s accepted", name)
+		}
+	}
+	// The result must be plain HDR10.
+	for name, change := range map[string]func(*Probe){
+		"kept Dolby Vision": func(p *Probe) {
+			p.Streams[0].SideData = append(p.Streams[0].SideData, SideData{Type: doviRecord, DVProfile: 8, DVCompat: 1})
+		},
+		"kept HDR10+":      func(p *Probe) { p.HDR10Plus = true },
+		"frames unchecked": func(p *Probe) { p.FramesChecked = false },
+		"lost mastering":   func(p *Probe) { p.Streams[0].SideData = p.Streams[0].SideData[1:] },
+	} {
+		o := hdr10(resultProbe())
+		change(&o)
+		if err := VerifyJob(dv81(), o, "anime", High, true); err == nil {
+			t.Fatalf("%s accepted", name)
+		}
+	}
+	if hdr10(sourceProbe()).DynamicHDR() != "" || hdr10(sourceProbe()).CanDropDynamicHDR() {
+		t.Fatal("plain HDR10 has no dynamic layer")
+	}
+}
+
+func TestUltraProfile(t *testing.T) {
+	if !ValidProfile(Ultra) || !RemoteOnly(Ultra) || !RemoteOnly(Upscale) || RemoteOnly(High) {
+		t.Fatal("Ultra profile rules")
+	}
+	p := uhd(sourceProbe())
+	if a := strings.Join(ArgumentsFor(p, "anime", Ultra, "in.mkv", "out.mkv", NVENC), " "); !strings.Contains(a, "-cq:v:0 24") {
+		t.Fatal(a)
+	}
+	if u, h := Estimate(p, "anime", Ultra), Estimate(p, "anime", High); u <= h {
+		t.Fatalf("Ultra estimate %d not above High %d", u, h)
 	}
 }

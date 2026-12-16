@@ -162,8 +162,12 @@ func TestLibraryStatuses(t *testing.T) {
 	}{{"hdr10", "ready", func(p *Probe) { p.Streams[0].Transfer = "smpte2084" }}, {"hlg", "ready", func(p *Probe) { p.Streams[0].Transfer = "arib-std-b67" }}, {"dv", "skipped", func(p *Probe) {
 		p.Streams[0].Transfer = "smpte2084"
 		p.Streams[0].SideData = append(p.Streams[0].SideData, SideData{Type: "DOVI configuration record"})
-	}}, {"hdr10plus", "skipped", func(p *Probe) {
+	}}, {"hdr10plus", "ready", func(p *Probe) {
 		p.Streams[0].Transfer = "smpte2084"
+		p.FramesChecked, p.HDR10Plus = true, true
+	}}, {"dv81", "ready", func(p *Probe) {
+		p.Streams[0].Transfer = "smpte2084"
+		p.Streams[0].SideData = append(p.Streams[0].SideData, SideData{Type: "DOVI configuration record", DVProfile: 8, DVCompat: 1})
 		p.FramesChecked, p.HDR10Plus = true, true
 	}}, {"uhd", "skipped", func(p *Probe) {
 		p.Streams[0].Transfer = "arib-std-b67"
@@ -194,8 +198,11 @@ func TestLibraryStatuses(t *testing.T) {
 			if tc.name != "small" && !s.files[p].HDR {
 				t.Fatalf("%s: HDR flag missing", tc.name)
 			}
-			if want := map[string]string{"dv": "Dolby Vision", "hdr10plus": "HDR10+", "uhd": "4K, not shrunk yet", "scope": "4K, not shrunk yet"}[tc.name]; s.files[p].Reason != want {
+			if want := map[string]string{"dv": "Dolby Vision", "uhd": "4K, not shrunk yet", "scope": "4K, not shrunk yet"}[tc.name]; s.files[p].Reason != want {
 				t.Fatalf("reason = %q", s.files[p].Reason)
+			}
+			if want := map[string]string{"hdr10plus": "HDR10+", "dv81": "Dolby Vision and HDR10+"}[tc.name]; s.files[p].DynamicHDR != want {
+				t.Fatalf("dynamic HDR = %q", s.files[p].DynamicHDR)
 			}
 		})
 	}
@@ -568,7 +575,7 @@ func TestCachedPQProbeIsCheckedAgain(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if probes.Load() != 1 || s.files[p].Status != "skipped" || s.files[p].Reason != "HDR10+" {
+	if probes.Load() != 1 || s.files[p].Status != "ready" || s.files[p].DynamicHDR != "HDR10+" {
 		t.Fatalf("probes = %d, file = %+v", probes.Load(), s.files[p])
 	}
 }
