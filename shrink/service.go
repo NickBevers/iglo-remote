@@ -79,8 +79,12 @@ type Service struct {
 	// work, and its one lease.
 	pairing  *pendingPairing
 	lastSeen time.Time
-	lease    *lease
-	now      func() time.Time
+	// lastAsk is when an encoder that can borrow last asked for work. It
+	// asks only while it may encode, so a recent ask means it is free.
+	lastAsk     time.Time
+	askProfiles map[string]bool
+	lease       *lease
+	now         func() time.Time
 	// leaseCheck is leaseCheckEvery, shorter in tests.
 	leaseCheck time.Duration
 	// requestDeadline is how long a small request may take to arrive.
@@ -170,6 +174,12 @@ func newService(dir, root string, configure func(*Service)) (*Service, error) {
 	}
 	if err = s.recoverFiles(); err != nil {
 		return nil, err
+	}
+	if e := s.state.Encoder; e != nil && e.Protocol > 0 {
+		// After a restart, give the encoder one poll to ask before the
+		// local GPU starts on its jobs.
+		s.lastAsk = s.now()
+		s.askProfiles = map[string]bool{"standard": true, "high": true}
 	}
 
 	return s, nil
@@ -883,9 +893,20 @@ func (s *Service) Run(ctx context.Context) {
 func SourceChanged(before, after fs.FileInfo) bool {
 	return before == nil || !identifyFile(before).matches(after)
 }
+
+// nextLocalLocked returns the next job for the local GPU, or -1. While the
+// paired encoder is available, it takes the plain local jobs too, and the
+// local GPU keeps only the jobs sent to it on purpose.
+func (s *Service) nextLocalLocked() int {
+	pcFirst := s.encoderAvailableLocked()
+	return slices.IndexFunc(s.state.Jobs, func(j Job) bool {
+		return j.State == "queued" && (j.Encoder == "local" || (j.Encoder == "" && !(pcFirst && s.askProfiles[j.Profile])))
+	})
+}
+
 func (s *Service) step(ctx context.Context) bool {
 	s.mu.Lock()
-	i := slices.IndexFunc(s.state.Jobs, func(j Job) bool { return j.State == "queued" && j.Encoder != "remote" })
+	i := s.nextLocalLocked()
 	if i < 0 || s.state.Paused || !worker.Admitted(s.AdmissionDir) {
 		s.mu.Unlock()
 		return false
