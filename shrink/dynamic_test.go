@@ -43,6 +43,9 @@ func TestDropDynamicHDRJob(t *testing.T) {
 		if err != nil || len(jobs) != 0 {
 			t.Fatalf("queued without the choice: %v %v", jobs, err)
 		}
+		if _, err := s.Submit(Input{Paths: []string{p}, Profile: "high", Confirm: "replace-originals", DropDynamicHDR: true, Auto: true}); !errors.Is(err, ErrInvalid) {
+			t.Fatalf("automatic drop: %v", err)
+		}
 		jobs, err = s.Submit(Input{Paths: []string{p}, Profile: "high", Confirm: "replace-originals", DropDynamicHDR: true})
 		if err != nil || len(jobs) != 1 || !jobs[0].DropDynamicHDR {
 			t.Fatalf("with the choice: %v %v", jobs, err)

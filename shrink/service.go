@@ -636,7 +636,9 @@ func (s *Service) Submit(in Input) ([]Job, error) {
 	if !s.MountOK() {
 		return nil, errors.New("Videos share is unavailable")
 	}
-	if in.Profile == Ultra && in.Auto {
+	// The automatic pass never runs Ultra and never drops dynamic HDR layers.
+	// Those choices are the user's.
+	if in.Auto && (in.Profile == Ultra || in.DropDynamicHDR) {
 		return nil, ErrInvalid
 	}
 	selections := make(map[string]fs.FileInfo, len(in.Paths))
