@@ -965,6 +965,13 @@ func (s *Service) finish(ctx context.Context, job Job, result int64, err error) 
 			job.State = "failed"
 			job.Error = "replacement did not record completion"
 		}
+		if job.Borrowed && (job.State == "failed" || job.State == "not-smaller") {
+			// The local GPU never tried a borrowed job, and QSV can succeed
+			// where NVENC didn't. It gets one local try.
+			s.logf("shrink %s: the paired encoder ended with %s, trying the local GPU", job.ID, job.State)
+			job.State, job.Progress, job.Encoder, job.Borrowed = "queued", 0, "local", false
+			job.Error, job.ResultBytes = "", 0
+		}
 		if job.State != "queued" {
 			job.FinishedAt = time.Now()
 		}

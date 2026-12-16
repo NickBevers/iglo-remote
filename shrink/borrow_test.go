@@ -3,6 +3,8 @@ package shrink
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
@@ -158,5 +160,81 @@ func TestBorrowedJobIsLocalAfterRestart(t *testing.T) {
 	}
 	if j := jobByID(t, restarted, local.ID); j.State != "queued" || j.Encoder != "" || j.Borrowed {
 		t.Fatalf("job after restart: %+v", j)
+	}
+}
+
+func postFail(t *testing.T, s *Service, token, id, body string) {
+	t.Helper()
+	req := httptest.NewRequest("POST", "/remote/jobs/"+id+"/fail", strings.NewReader(body))
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	s.RemoteHandler().ServeHTTP(w, req)
+	if w.Code != 204 {
+		t.Fatalf("fail: %d %s", w.Code, w.Body)
+	}
+}
+
+func waitJob(t *testing.T, s *Service, id string, done func(Job) bool) Job {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		j := jobByID(t, s, id)
+		if done(j) {
+			return j
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("job never settled: %+v", j)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+func TestFailedBorrowedJobGetsALocalTry(t *testing.T) {
+	for name, body := range map[string]string{"failed": `{"error":"nvenc broke"}`, "not smaller": `{"notSmaller":true}`} {
+		t.Run(name, func(t *testing.T) {
+			s, _, token, local := borrowQueue(t, false)
+			if w := requestLease(s, token, "1", "standard,high"); w.Code != 200 {
+				t.Fatalf("lease: %d %s", w.Code, w.Body)
+			}
+			postFail(t, s, token, local.ID, body)
+			j := waitJob(t, s, local.ID, func(j Job) bool { return j.State != "running" })
+			if j.State != "queued" || j.Encoder != "local" || j.Borrowed || j.Error != "" || !j.FinishedAt.IsZero() {
+				t.Fatalf("job after the PC failed it: %+v", j)
+			}
+			// The PC doesn't borrow it a second time.
+			if w := requestLease(s, token, "1", "standard,high"); w.Code != 204 {
+				t.Fatalf("second lease: %d %s", w.Code, w.Body)
+			}
+		})
+	}
+}
+
+func TestCancelBorrowedJob(t *testing.T) {
+	s, _, token, local := borrowQueue(t, false)
+	if w := requestLease(s, token, "1", "standard,high"); w.Code != 200 {
+		t.Fatalf("lease: %d %s", w.Code, w.Body)
+	}
+	if err := s.Cancel(local.ID); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(50 * time.Millisecond)
+	if j := jobByID(t, s, local.ID); j.State != "cancelled" {
+		t.Fatalf("cancelled job: %+v", j)
+	}
+	if w := requestLease(s, token, "1", "standard,high"); w.Code != 204 {
+		t.Fatalf("lease after cancel: %d %s", w.Code, w.Body)
+	}
+}
+
+func TestBorrowRollsBackWhenSaveFails(t *testing.T) {
+	s, _, token, local := borrowQueue(t, false)
+	s.saveFault = func() error { return errors.New("disk full") }
+	if w := requestLease(s, token, "1", "standard,high"); w.Code < 500 {
+		t.Fatalf("lease with a failing save: %d %s", w.Code, w.Body)
+	}
+	s.saveFault = nil
+	if j := jobByID(t, s, local.ID); j.State != "queued" || j.Encoder != "" || j.Borrowed {
+		t.Fatalf("job after a failed save: %+v", j)
 	}
 }

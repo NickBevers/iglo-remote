@@ -105,7 +105,8 @@ type Job struct {
 	FinishedAt  time.Time `json:"finishedAt,omitzero"`
 	Rescanned   bool      `json:"rescanned"`
 	// Encoder is "" for the local GPU, "remote" for a job that waits for the
-	// paired encoder, and "local" for a 4K job sent back to the local GPU.
+	// paired encoder, and "local" for a job sent back to the local GPU: a 4K
+	// job, or a borrowed job that the paired encoder couldn't finish.
 	Encoder string `json:"encoder,omitempty"`
 	// Borrowed marks a local job that the paired encoder took while it had
 	// no 4K job to do. Its Encoder is "remote" while it runs there. If it
