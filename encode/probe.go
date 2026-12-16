@@ -88,6 +88,18 @@ const hdr10Plus = "HDR Dynamic Metadata SMPTE2094-40 (HDR10+)"
 
 // NeedsFrameCheck is true for PQ video whose frames were not checked yet.
 // Dolby Vision without an HDR10 base layer is skipped anyway.
+// NeedsDVProfile is true for a probe whose Dolby Vision record carries no
+// profile. Probes cached before the profile was read look like this, and
+// without it a profile 8.1 file can't be told apart from the others.
+func (p Probe) NeedsDVProfile() bool {
+	v, err := p.Video()
+	if err != nil {
+		return false
+	}
+	d, ok := v.sideData(doviRecord)
+	return ok && d.DVProfile == 0
+}
+
 func (p Probe) NeedsFrameCheck() bool {
 	v, err := p.Video()
 	return err == nil && v.Transfer == "smpte2084" && (!v.DolbyVision() || v.DolbyVisionHDR10()) && !p.FramesChecked
