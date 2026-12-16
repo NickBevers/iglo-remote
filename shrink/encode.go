@@ -45,6 +45,10 @@ func VerifyFor(src, out Probe, kind, profile string) error {
 	return encode.VerifyFor(src, out, kind, profile)
 }
 
+func VerifyJob(src, out Probe, kind, profile string, dropDynamicHDR bool) error {
+	return encode.VerifyJob(src, out, kind, profile, dropDynamicHDR)
+}
+
 func CheckSize(source, result int64) error { return encode.CheckSize(source, result) }
 
 func CheckSizeFor(profile string, source, result int64) error {

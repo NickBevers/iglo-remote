@@ -82,7 +82,7 @@ func (c *Client) request(ctx context.Context, method, path string, body io.Reade
 	if path == remoteproto.LeasePath {
 		req.Header.Set(remoteproto.HeaderProtocol, strconv.Itoa(remoteproto.ProtocolVersion))
 		req.Header.Set(remoteproto.HeaderVersion, c.Version)
-		req.Header.Set(remoteproto.HeaderProfiles, encode.Standard+","+encode.High+","+encode.Upscale)
+		req.Header.Set(remoteproto.HeaderProfiles, encode.Standard+","+encode.High+","+encode.Ultra+","+encode.Upscale)
 	}
 	return c.HTTP.Do(req)
 }

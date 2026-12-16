@@ -48,11 +48,17 @@ type SideData struct {
 	MaxLuminance string `json:"max_luminance,omitempty"`
 	MaxContent   int    `json:"max_content,omitempty"`
 	MaxAverage   int    `json:"max_average,omitempty"`
+	// The Dolby Vision configuration record (FFprobe of Jellyfin FFmpeg
+	// v7.1.4-3, checked on a profile 8.1 remux on 16 December 2026).
+	DVProfile int `json:"dv_profile,omitempty"`
+	DVCompat  int `json:"dv_bl_signal_compatibility_id,omitempty"`
+	DVEnhance int `json:"el_present_flag,omitempty"`
 }
 
 const (
 	masteringDisplay  = "Mastering display metadata"
 	contentLightLevel = "Content light level metadata"
+	doviRecord        = "DOVI configuration record"
 )
 
 type Probe struct {
@@ -81,10 +87,38 @@ func (p Probe) HasUpscaleTag() bool {
 const hdr10Plus = "HDR Dynamic Metadata SMPTE2094-40 (HDR10+)"
 
 // NeedsFrameCheck is true for PQ video whose frames were not checked yet.
-// Dolby Vision is skipped anyway.
+// Dolby Vision without an HDR10 base layer is skipped anyway.
 func (p Probe) NeedsFrameCheck() bool {
 	v, err := p.Video()
-	return err == nil && v.Transfer == "smpte2084" && !v.DolbyVision() && !p.FramesChecked
+	return err == nil && v.Transfer == "smpte2084" && (!v.DolbyVision() || v.DolbyVisionHDR10()) && !p.FramesChecked
+}
+
+// DynamicHDR names the dynamic HDR layers that a re-encode drops: "Dolby
+// Vision", "HDR10+", both, or "" for none.
+func (p Probe) DynamicHDR() string {
+	v, err := p.Video()
+	if err != nil {
+		return ""
+	}
+	var parts []string
+	if v.DolbyVision() {
+		parts = append(parts, "Dolby Vision")
+	}
+	if p.HDR10Plus {
+		parts = append(parts, "HDR10+")
+	}
+	return strings.Join(parts, " and ")
+}
+
+// CanDropDynamicHDR is true when the dynamic HDR layers may go on request,
+// because an HDR10 picture stays: HDR10+, and Dolby Vision profile 8.1,
+// whose base layer is HDR10. Other Dolby Vision files have no such picture.
+func (p Probe) CanDropDynamicHDR() bool {
+	v, err := p.Video()
+	if err != nil || p.DynamicHDR() == "" || v.Transfer != "smpte2084" || p.NeedsFrameCheck() {
+		return false
+	}
+	return !v.DolbyVision() || v.DolbyVisionHDR10()
 }
 
 func (p Probe) Duration() float64 {
@@ -217,8 +251,9 @@ func UpscaleSize(width, height int) (int, int) {
 	return min(even(float64(width)*f), 3840), min(even(float64(height)*f), 2160)
 }
 
-// DolbyVision files are skipped: re-encoding drops the Dolby Vision layer,
-// and the Pi 4 can't play Dolby Vision without an HDR fallback.
+// DolbyVision files are skipped unless the user lets the layer go:
+// re-encoding drops it, and the Pi 4 can't play Dolby Vision without an HDR
+// fallback.
 func (s Stream) DolbyVision() bool {
 	for _, d := range s.SideData {
 		v := strings.ToLower(d.Type)
@@ -227,6 +262,14 @@ func (s Stream) DolbyVision() bool {
 		}
 	}
 	return false
+}
+
+// DolbyVisionHDR10 is true for Dolby Vision profile 8.1: one layer, whose
+// base is a full HDR10 picture. Players without Dolby Vision show that
+// picture, so dropping the Dolby Vision data keeps what they show.
+func (s Stream) DolbyVisionHDR10() bool {
+	d, ok := s.sideData(doviRecord)
+	return ok && d.DVProfile == 8 && d.DVCompat == 1 && d.DVEnhance == 0 && s.Transfer == "smpte2084"
 }
 
 func (s Stream) sideData(kind string) (SideData, bool) {

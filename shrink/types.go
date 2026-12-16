@@ -26,6 +26,10 @@ type Input struct {
 	// remembers those files, so a failed or not-smaller result is not queued
 	// again until the file itself changes.
 	Auto bool `json:"auto,omitempty"`
+	// DropDynamicHDR lets the jobs of files with Dolby Vision profile 8.1 or
+	// HDR10+ drop those layers and keep their HDR10 picture. Without it,
+	// such files are left out.
+	DropDynamicHDR bool `json:"dropDynamicHDR,omitempty"`
 }
 
 // Settings changes one or both fields. AutoAnime is the profile for new
@@ -52,6 +56,9 @@ type Audio struct {
 type Estimates struct {
 	Standard int64 `json:"standard"`
 	High     int64 `json:"high"`
+	// Ultra is the size after an Ultra shrink, which only the paired
+	// encoder runs.
+	Ultra int64 `json:"ultra,omitempty"`
 	// Upscale is the size after upscaling to 4K, for an upscalable file.
 	Upscale int64 `json:"upscale,omitempty"`
 }
@@ -78,6 +85,9 @@ type File struct {
 	Upscalable bool `json:"upscalable,omitempty"`
 	// Upscaled marks a known upscale result even if the cached status is stale.
 	Upscaled bool `json:"upscaled,omitempty"`
+	// DynamicHDR names the layers a shrink of this ready file drops, like
+	// "Dolby Vision and HDR10+". Only a submission that allows it queues it.
+	DynamicHDR string `json:"dynamicHDR,omitempty"`
 }
 type Folder struct {
 	Path    string   `json:"path"`
@@ -112,6 +122,9 @@ type Job struct {
 	// no 4K job to do. Its Encoder is "remote" while it runs there. If it
 	// comes back unfinished, it returns to the local queue.
 	Borrowed bool `json:"borrowed,omitempty"`
+	// DropDynamicHDR lets the result drop the source's Dolby Vision or
+	// HDR10+ layer, as the user chose. It must keep the HDR10 picture.
+	DropDynamicHDR bool `json:"dropDynamicHDR,omitempty"`
 }
 
 // giveBack returns a borrowed job that didn't finish to the local queue.
@@ -130,9 +143,15 @@ type View struct {
 	Encoder *EncoderView `json:"encoder,omitempty"`
 }
 
-const Upscale = encode.Upscale
+const (
+	Upscale = encode.Upscale
+	Ultra   = encode.Ultra
+)
 
 func ValidProfile(p string) bool { return encode.ValidProfile(p) }
+
+// RemoteOnly is true for Ultra and Upscale, which only the paired encoder runs.
+func RemoteOnly(p string) bool { return encode.RemoteOnly(p) }
 
 func ValidatePath(p string) error {
 	if !fs.ValidPath(p) || p == "." || len(p) > 4096 || strings.Contains(p, "\\") || strings.ContainsFunc(p, unicode.IsControl) {

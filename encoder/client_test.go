@@ -34,7 +34,7 @@ func checkLeaseError(t *testing.T, message string) {
 		for name, want := range map[string]string{
 			"Iglo-Encoder-Protocol": "1",
 			"Iglo-Encoder-Version":  "v1.2.3",
-			"Iglo-Encoder-Profiles": "standard,high,upscale",
+			"Iglo-Encoder-Profiles": "standard,high,ultra,upscale",
 		} {
 			if got := r.Header.Get(name); got != want {
 				t.Errorf("%s = %q, want %q", name, got, want)

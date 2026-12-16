@@ -100,8 +100,12 @@ func Estimate(p Probe, kind, profile string) int64 {
 		return 0
 	}
 	rate := 1550000.0
-	if profile == High || profile == Upscale {
+	switch profile {
+	case High, Upscale:
 		rate = 2100000
+	case Ultra:
+		// cq24 was 25 to 30% bigger than cq26 on 4K HDR samples of Suzume.
+		rate = 2700000
 	}
 	width, height := v.Width, v.Height
 	if profile == Upscale {
@@ -223,8 +227,13 @@ func argumentsFor(p Probe, kind, profile, input, output string, encoder VideoEnc
 		// lost detail in particles. Options checked in the FFmpeg n7.1
 		// source of nvenc_hevc.c and vf_scale_cuda.c on 3 December 2026.
 		q := "28"
-		if profile == High || profile == Upscale {
+		switch profile {
+		case High, Upscale:
 			q = "26"
+		case Ultra:
+			// 4K HDR samples of Suzume, 16 December 2026: VMAF 4K 98.7 to
+			// 99.7 at cq24, against 98.1 to 99.4 at cq26.
+			q = "24"
 		}
 		if profile == Upscale {
 			a = append(a, "-filter:v:0", upscaleFilter(video, shader))
@@ -236,7 +245,8 @@ func argumentsFor(p Probe, kind, profile, input, output string, encoder VideoEnc
 			"-multipass:v:0", "fullres", "-rc-lookahead:v:0", "32", "-bf:v:0", "3", "-b_ref_mode:v:0", "middle")
 	case QSV:
 		q := "21"
-		if profile == High {
+		if profile == High || profile == Ultra {
+			// Ultra never runs here. Should it, it gets High's quality.
 			q = "17"
 		}
 		if video.Depth() < 10 {
@@ -249,7 +259,7 @@ func argumentsFor(p Probe, kind, profile, input, output string, encoder VideoEnc
 		a = append(a, "-c:v:0", "hevc_qsv", "-profile:v:0", "main10", "-preset:v:0", "veryslow", "-global_quality:v:0", q)
 	default:
 		q := "19"
-		if profile == High {
+		if profile == High || profile == Ultra {
 			q = "17"
 		}
 		a = append(a, "-c:v:0", "libx265", "-preset:v:0", "slow", "-crf:v:0", q, "-pix_fmt:v:0", "yuv420p10le", "-x265-params:v:0", "aq-mode=3:no-sao=1:pools=2:frame-threads=2")

@@ -63,11 +63,21 @@ are accepted. Submit up to 100 per request to `POST /shrink` with a profile
 and `"confirm": "replace-originals"`.
 
 Shrink accepts ready MKV files of at least 300 MB that have stayed unchanged
-for 30 minutes. It skips Dolby Vision, HDR10+, unsupported streams and
-previous results. It checks HDR10 and HLG metadata. HEVC and AV1 files
+for 30 minutes. It skips unsupported streams and previous results. It checks
+HDR10 and HLG metadata.
+
+Dolby Vision and HDR10+ are dynamic layers on top of an HDR10 picture, and
+a re-encode drops them. Files with HDR10+, or with Dolby Vision profile 8.1,
+whose base layer is a full HDR10 picture, show as ready with `dynamicHDR`
+naming the layers. A submission queues them only with
+`"dropDynamicHDR": true`. The result must then be plain HDR10 with the
+source's static metadata. Players without Dolby Vision, like the Pi 4,
+show the same picture as before. Other Dolby Vision profiles stay skipped,
+because they have no HDR10 picture to fall back on. HEVC and AV1 files
 close to the Standard estimate may already count as small.
 
-Standard and High use HEVC Main10. Local jobs use Jellyfin FFmpeg 7
+Standard, High and Ultra use HEVC Main10. Only the paired PC runs Ultra,
+like Upscale, and the automatic pass never uses it. Local jobs use Jellyfin FFmpeg 7
 with Intel QSV if the startup check succeeds, otherwise libx265. Files
 wider than 1920 or taller than 1080 require a paired PC for selection.
 A waiting 4K Shrink job can be sent back to the local encoder.

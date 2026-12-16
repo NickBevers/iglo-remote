@@ -160,7 +160,7 @@ func newService(dir, root string, configure func(*Service)) (*Service, error) {
 		// A borrowed job saved while queued belongs to the local GPU again.
 		s.state.Jobs[i].giveBack()
 		j := s.state.Jobs[i]
-		if ValidatePath(j.Path) != nil || !ValidProfile(j.Profile) || (j.Profile == Upscale && j.Encoder != "remote") || !validID(j.ID) || (j.Encoder != "" && j.Encoder != "remote" && j.Encoder != "local") {
+		if ValidatePath(j.Path) != nil || !ValidProfile(j.Profile) || (RemoteOnly(j.Profile) && j.Encoder != "remote") || !validID(j.ID) || (j.Encoder != "" && j.Encoder != "remote" && j.Encoder != "local") {
 			return nil, ErrInvalid
 		}
 	}
@@ -530,6 +530,9 @@ func (s *Service) scan(ctx context.Context, prefix string) error {
 				}
 			}
 			entry.Estimates = Estimates{Standard: Estimate(c.Probe, kind, "standard"), High: Estimate(c.Probe, kind, "high")}
+			if paired {
+				entry.Estimates.Ultra = Estimate(c.Probe, kind, Ultra)
+			}
 			// Upscaling starts from the original, never from an earlier result.
 			entry.Upscalable = paired && !c.Done && ext == ".mkv" && c.Probe.UnsupportedReason() == "" && !c.Probe.HDR10Plus && v.Upscalable() &&
 				info.Size() >= 300000000 && time.Since(info.ModTime()) >= 30*time.Minute
@@ -550,10 +553,10 @@ func (s *Service) scan(ctx context.Context, prefix string) error {
 				entry.Reason = c.Probe.UnsupportedReason()
 			case c.Done:
 				entry.Status = "done"
-			case v.DolbyVision():
+			case v.DolbyVision() && !c.Probe.CanDropDynamicHDR():
 				entry.Status = "skipped"
 				entry.Reason = "Dolby Vision"
-			case c.Probe.HDR10Plus:
+			case c.Probe.HDR10Plus && !c.Probe.CanDropDynamicHDR():
 				entry.Status = "skipped"
 				entry.Reason = "HDR10+"
 			case v.UHD() && !paired:
@@ -570,6 +573,9 @@ func (s *Service) scan(ctx context.Context, prefix string) error {
 			}
 			if entry.Status == "ready" && v.UHD() {
 				entry.Encoder = "remote"
+			}
+			if entry.Status == "ready" {
+				entry.DynamicHDR = c.Probe.DynamicHDR()
 			}
 			files[rel] = entry
 			return nil
@@ -630,6 +636,9 @@ func (s *Service) Submit(in Input) ([]Job, error) {
 	if !s.MountOK() {
 		return nil, errors.New("Videos share is unavailable")
 	}
+	if in.Profile == Ultra && in.Auto {
+		return nil, ErrInvalid
+	}
 	selections := make(map[string]fs.FileInfo, len(in.Paths))
 	for _, p := range in.Paths {
 		info, err := s.checkSelection(p)
@@ -643,6 +652,9 @@ func (s *Service) Submit(in Input) ([]Job, error) {
 	if err := s.checkPendingPathsLocked(in.Paths); err != nil {
 		return nil, err
 	}
+	if in.Profile == Ultra && s.state.Encoder == nil {
+		return nil, errors.New("pair the PC first: only it runs Ultra")
+	}
 	completed := completedJobs(s.state.Jobs)
 	paths := make([]string, 0, len(selections))
 	for _, p := range in.Paths {
@@ -653,7 +665,7 @@ func (s *Service) Submit(in Input) ([]Job, error) {
 		delete(selections, p)
 		f := s.files[p]
 		c, cached := s.state.Cache[p]
-		eligible := (in.Profile == Upscale && f.Upscalable) || (in.Profile != Upscale && f.Status == "ready")
+		eligible := (in.Profile == Upscale && f.Upscalable) || (in.Profile != Upscale && f.Status == "ready" && (f.DynamicHDR == "" || in.DropDynamicHDR))
 		matches := c.identity().matches(info)
 		if c.Done || c.Profile == Upscale || c.Probe.HasUpscaleTag() {
 			matches = c.identity().matchesResult(info)
@@ -698,10 +710,11 @@ func (s *Service) Submit(in Input) ([]Job, error) {
 		}
 		f := s.files[p]
 		j := Job{ID: hex.EncodeToString(id[:]), Path: p, Profile: in.Profile, State: "queued", SourceBytes: f.Bytes, Modified: f.Modified, Encoder: f.Encoder}
-		if in.Profile == Upscale {
-			// Only the paired encoder upscales.
+		if RemoteOnly(in.Profile) {
+			// Only the paired encoder upscales or runs Ultra.
 			j.Encoder = "remote"
 		}
+		j.DropDynamicHDR = in.Profile != Upscale && f.DynamicHDR != "" && in.DropDynamicHDR
 		sources[j.ID] = fileIdentity{Bytes: f.Bytes, Inode: s.state.Cache[p].Inode, Modified: f.Modified}
 		jobs = append(jobs, j)
 		added = append(added, j)
@@ -1070,7 +1083,7 @@ func (s *Service) process(ctx context.Context, j Job, l *lease) (int64, error) {
 		return fail(errors.New("source is already an upscale result"))
 	}
 	video, err := probe.Video()
-	if err != nil || probe.UnsupportedReason() != "" || video.DolbyVision() || probe.HDR10Plus || probe.NeedsFrameCheck() || (video.UHD() && j.Encoder == "") || (j.Profile == Upscale && (l == nil || !video.Upscalable())) || before.Size() < 300000000 || time.Since(before.ModTime()) < 30*time.Minute || strings.ToLower(filepath.Ext(j.Path)) != ".mkv" {
+	if err != nil || probe.UnsupportedReason() != "" || (probe.DynamicHDR() != "" && !(j.DropDynamicHDR && probe.CanDropDynamicHDR())) || probe.NeedsFrameCheck() || (video.UHD() && j.Encoder == "") || (j.Profile == Upscale && (l == nil || !video.Upscalable())) || (j.Profile == Ultra && l == nil) || before.Size() < 300000000 || time.Since(before.ModTime()) < 30*time.Minute || strings.ToLower(filepath.Ext(j.Path)) != ".mkv" {
 		return fail(errors.New("source is no longer ready"))
 	}
 	kind := strings.Split(j.Path, "/")[0]
@@ -1145,7 +1158,7 @@ func (s *Service) process(ctx context.Context, j Job, l *lease) (int64, error) {
 	if err != nil {
 		return fail(err)
 	}
-	if err = VerifyFor(probe, after, kind, j.Profile); err != nil {
+	if err = VerifyJob(probe, after, kind, j.Profile, j.DropDynamicHDR); err != nil {
 		return fail(err)
 	}
 	if err = CheckSizeFor(j.Profile, before.Size(), outInfo.Size()); err != nil {
