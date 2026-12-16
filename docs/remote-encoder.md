@@ -134,8 +134,13 @@ name and ignores unknown names. It leases the first waiting remote job
 with a matching profile. Other jobs keep their place.
 
 With no remote job waiting, an encoder that sends the protocol header also
-borrows the first queued local job with a matching profile, so the PC and
-the Elite Mini share the queue. Iglo-OS shows a borrowed job under the PC
+borrows the first queued local job with a matching profile. While such an
+encoder is available, the PC takes the local jobs first: the Elite Mini
+waits and runs only jobs sent to it with **Run on Elite Mini** or handed
+back by the PC. Available means it works on a job or asked for one in the
+last 150 seconds. An encoder asks only while it may encode, so when the PC
+is off, in use or busy, the Elite Mini takes over within that time. After a
+worker restart the Elite Mini also waits 150 seconds for the PC to ask. Iglo-OS shows a borrowed job under the PC
 while it runs. If it comes back unfinished, through a release, a lost
 lease or a worker restart, it returns to the local queue. If the PC fails
 it, or its result is not smaller, the job gets one try on the local GPU

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -236,5 +237,84 @@ func TestBorrowRollsBackWhenSaveFails(t *testing.T) {
 	s.saveFault = nil
 	if j := jobByID(t, s, local.ID); j.State != "queued" || j.Encoder != "" || j.Borrowed {
 		t.Fatalf("job after a failed save: %+v", j)
+	}
+}
+
+func nextLocal(s *Service) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.nextLocalLocked()
+}
+
+// askWithoutTaking has the PC ask for work while the queue is paused, so
+// it counts as free without taking the job.
+func askWithoutTaking(t *testing.T, s *Service, token, profiles string) {
+	t.Helper()
+	if err := s.Settings(true); err != nil {
+		t.Fatal(err)
+	}
+	if w := requestLease(s, token, "1", profiles); w.Code != 204 {
+		t.Fatalf("lease: %d %s", w.Code, w.Body)
+	}
+	if err := s.Settings(false); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPCWithoutTheProfileDoesNotHoldTheJob(t *testing.T) {
+	s, _, token, _ := borrowQueue(t, false)
+	askWithoutTaking(t, s, token, "standard")
+	if nextLocal(s) < 0 {
+		t.Fatal("the PC can't run a High job, so the local GPU must take it")
+	}
+}
+
+func TestAvailablePCTakesLocalJobsFirst(t *testing.T) {
+	s, clock, token, _ := borrowQueue(t, false)
+	if nextLocal(s) < 0 {
+		t.Fatal("the local GPU should take the job before the PC asks")
+	}
+	askWithoutTaking(t, s, token, "standard,high")
+	if i := nextLocal(s); i >= 0 {
+		t.Fatalf("the local GPU took job %d while the PC was free", i)
+	}
+	clock.Add(availableFor + time.Second)
+	if nextLocal(s) < 0 {
+		t.Fatal("the local GPU should take over once the PC stops asking")
+	}
+}
+
+func TestLegacyEncoderDoesNotHoldLocalJobs(t *testing.T) {
+	s, _, token, _ := borrowQueue(t, false)
+	if w := requestLease(s, token, "", ""); w.Code != 204 {
+		t.Fatalf("legacy lease: %d %s", w.Code, w.Body)
+	}
+	if nextLocal(s) < 0 {
+		t.Fatal("a legacy encoder can't borrow, so it must not hold local jobs")
+	}
+}
+
+func TestJobsSentToTheLocalGPUStayThere(t *testing.T) {
+	s, _, token, local := borrowQueue(t, false)
+	s.mu.Lock()
+	s.state.Jobs[slices.IndexFunc(s.state.Jobs, func(j Job) bool { return j.ID == local.ID })].Encoder = "local"
+	s.mu.Unlock()
+	if w := requestLease(s, token, "1", "standard,high"); w.Code != 204 {
+		t.Fatalf("the PC borrowed a job sent to the local GPU: %d %s", w.Code, w.Body)
+	}
+	if nextLocal(s) < 0 {
+		t.Fatal("the local GPU should run the job sent to it while the PC is free")
+	}
+}
+
+func TestRestartWaitsForThePCFirst(t *testing.T) {
+	s, _, token, _ := borrowQueue(t, false)
+	askWithoutTaking(t, s, token, "standard,high")
+	restarted, err := New(s.Dir, s.Root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if i := nextLocal(restarted); i >= 0 {
+		t.Fatalf("the local GPU took job %d before the PC could ask", i)
 	}
 }

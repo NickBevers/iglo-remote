@@ -256,6 +256,7 @@ func (s *Service) Pair(code, name string) (string, error) {
 	}
 	s.pairing = nil
 	s.lastSeen = time.Time{}
+	s.lastAsk = time.Time{}
 	if s.lease != nil {
 		s.lease.end(errLeaseReleased)
 	}
@@ -369,10 +370,28 @@ func leaseCapabilities(h http.Header) (capabilities, error) {
 	return c, nil
 }
 
+// availableFor is how long after its last ask the paired encoder still
+// counts as free. It asks once a minute while it waits.
+const availableFor = 150 * time.Second
+
+// encoderAvailableLocked reports whether the paired encoder can take local
+// jobs: it works on a job or asked for one recently. An encoder that is in
+// use, busy or off stops asking, and the local GPU takes over.
+func (s *Service) encoderAvailableLocked() bool {
+	e := s.state.Encoder
+	if e == nil || e.Protocol < 1 {
+		return false
+	}
+	return s.lease != nil || (!s.lastAsk.IsZero() && s.now().Sub(s.lastAsk) < availableFor)
+}
+
 func (s *Service) leaseLocked(paired *pairedEncoder, c capabilities) (RemoteJob, bool, error) {
 	// Pairing can change between authentication and taking the queue lock.
 	if paired == nil || paired != s.state.Encoder {
 		return RemoteJob{}, false, ErrNoEncoder
+	}
+	if c.protocol > 0 {
+		s.lastAsk, s.askProfiles = s.now(), c.profiles
 	}
 	i := -1
 	borrow := false
