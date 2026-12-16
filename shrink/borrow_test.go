@@ -318,3 +318,35 @@ func TestRestartWaitsForThePCFirst(t *testing.T) {
 		t.Fatalf("the local GPU took job %d before the PC could ask", i)
 	}
 }
+
+func TestLocalGPUKeepsWorkingDuringA4KLease(t *testing.T) {
+	s, _, token, local := borrowQueue(t, true)
+	w := requestLease(s, token, "1", "standard,high")
+	var leased RemoteJob
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &leased) != nil || leased.ID == local.ID {
+		t.Fatalf("lease: %d %s", w.Code, w.Body)
+	}
+	if i := nextLocal(s); i < 0 || s.Status().Jobs[i].ID != local.ID {
+		t.Fatalf("the local GPU should run the 1080p job while the PC does 4K: %d", i)
+	}
+}
+
+func TestBorrowedLeaseHoldsLocalJobs(t *testing.T) {
+	s, clock, token, local := borrowQueue(t, false)
+	other := submitPath(t, s, "series/Show/uhd.mkv")
+	s.mu.Lock()
+	// Make the second job a plain 1080p one for this test.
+	s.state.Jobs[slices.IndexFunc(s.state.Jobs, func(j Job) bool { return j.ID == other.ID })].Encoder = ""
+	s.mu.Unlock()
+	if w := requestLease(s, token, "1", "standard,high"); w.Code != 200 {
+		t.Fatalf("lease: %d %s", w.Code, w.Body)
+	}
+	if j := jobByID(t, s, local.ID); !j.Borrowed {
+		t.Fatalf("first job not borrowed: %+v", j)
+	}
+	// Long after the ask, the borrowed lease still holds the other job.
+	clock.Add(availableFor + time.Second)
+	if i := nextLocal(s); i >= 0 {
+		t.Fatalf("the local GPU took job %d while the PC had a borrowed job", i)
+	}
+}

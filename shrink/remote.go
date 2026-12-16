@@ -375,14 +375,18 @@ func leaseCapabilities(h http.Header) (capabilities, error) {
 const availableFor = 150 * time.Second
 
 // encoderAvailableLocked reports whether the paired encoder can take local
-// jobs: it works on a job or asked for one recently. An encoder that is in
-// use, busy or off stops asking, and the local GPU takes over.
+// jobs: it works on a borrowed job or asked for work recently. An encoder
+// that is in use, busy or off stops asking, and the local GPU takes over.
+// A 4K or upscale job can run for hours, so the local GPU keeps going then.
 func (s *Service) encoderAvailableLocked() bool {
 	e := s.state.Encoder
 	if e == nil || e.Protocol < 1 {
 		return false
 	}
-	return s.lease != nil || (!s.lastAsk.IsZero() && s.now().Sub(s.lastAsk) < availableFor)
+	if s.lease != nil {
+		return s.lease.job.Borrowed
+	}
+	return !s.lastAsk.IsZero() && s.now().Sub(s.lastAsk) < availableFor
 }
 
 func (s *Service) leaseLocked(paired *pairedEncoder, c capabilities) (RemoteJob, bool, error) {
@@ -489,6 +493,11 @@ func (s *Service) runRemote(l *lease) {
 	s.mu.Lock()
 	if s.lease == l {
 		s.lease = nil
+		if l.job.Borrowed {
+			// The encoder asks again right after a job. Count the end as
+			// an ask, so the local GPU doesn't take a job in between.
+			s.lastAsk = s.now()
+		}
 	}
 	s.mu.Unlock()
 }
