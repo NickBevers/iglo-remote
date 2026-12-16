@@ -580,6 +580,34 @@ func TestCachedPQProbeIsCheckedAgain(t *testing.T) {
 	}
 }
 
+// A Dolby Vision probe cached before the profile was read is probed once
+// more, so a profile 8.1 file can be offered.
+func TestCachedDVProbeIsCheckedAgain(t *testing.T) {
+	s, p := fixture(t)
+	old := dv81Source()
+	for i := range old.Streams[0].SideData {
+		old.Streams[0].SideData[i].DVProfile, old.Streams[0].SideData[i].DVCompat = 0, 0
+	}
+	var probes atomic.Int32
+	s.Inspect = func(context.Context, *os.File) (Probe, error) {
+		probes.Add(1)
+		return dv81Source(), nil
+	}
+	s.mu.Lock()
+	c := s.state.Cache[p]
+	c.Probe = old
+	s.state.Cache[p] = c
+	s.mu.Unlock()
+	for range 2 {
+		if err := s.Scan(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if probes.Load() != 1 || s.files[p].Status != "ready" || s.files[p].DynamicHDR == "" {
+		t.Fatalf("probes = %d, file = %+v", probes.Load(), s.files[p])
+	}
+}
+
 // A job queued before its file became 4K, like after an upgrade by Sonarr,
 // fails instead of encoding it.
 func TestQueuedJobRefusesUHD(t *testing.T) {

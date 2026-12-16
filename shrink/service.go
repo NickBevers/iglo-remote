@@ -484,8 +484,9 @@ func (s *Service) scan(ctx context.Context, prefix string) error {
 			if durable {
 				matches = c.identity().matchesResult(info)
 			}
-			// PQ probes cached before the HDR10+ check are probed once more.
-			if !ok || !matches || (!durable && (!c.Modified.Equal(info.ModTime()) || c.Probe.NeedsFrameCheck())) {
+			// PQ probes cached before the HDR10+ check, and Dolby Vision probes
+			// cached before the profile was read, are probed once more.
+			if !ok || !matches || (!durable && (!c.Modified.Equal(info.ModTime()) || c.Probe.NeedsFrameCheck() || c.Probe.NeedsDVProfile())) {
 				s.probeMu.Lock()
 				probe, err := s.Inspect(ctx, f)
 				s.probeMu.Unlock()
