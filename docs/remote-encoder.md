@@ -131,7 +131,18 @@ queue stays unchanged.
 
 The worker combines repeated profile lists, trims spaces around each
 name and ignores unknown names. It leases the first waiting remote job
-with a matching profile. Other jobs keep their place. The worker records
+with a matching profile. Other jobs keep their place.
+
+With no remote job waiting, an encoder that sends the protocol header also
+borrows the first queued local job with a matching profile, so the PC and
+the Elite Mini share the queue. Iglo-OS shows a borrowed job under the PC
+while it runs. If it comes back unfinished, through a release, a lost
+lease or a worker restart, it returns to the local queue. If the PC fails
+it, or its result is not smaller, the job gets one try on the local GPU
+before the outcome counts. A legacy encoder
+without the headers only takes remote jobs. Upscale jobs are always remote.
+
+The worker records
 the protocol and build version with the pairing. The UI does not show
 them yet.
 

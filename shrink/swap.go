@@ -415,6 +415,7 @@ func (s *Service) recoverJob(i int) error {
 		if s.state.Jobs[i].State == "running" {
 			s.state.Jobs[i].State = "queued"
 			s.state.Jobs[i].Progress = 0
+			s.state.Jobs[i].giveBack()
 			return s.saveDurable()
 		}
 	}

@@ -1,8 +1,9 @@
 package shrink
 
 // A remote encoder is a paired machine on the LAN, like the home PC with an
-// RTX 4070. It takes the 4K jobs: it leases one, downloads the source this
-// worker opened, encodes it and uploads the result into the staging folder.
+// RTX 4070. It takes the 4K jobs, and borrows local jobs when none wait: it
+// leases one, downloads the source this worker opened, encodes it and
+// uploads the result into the staging folder.
 // Verification, the swap, recovery and the media rescans stay here, in
 // process(). The encoder never sees the NAS and gets no command line: it
 // builds its own FFmpeg arguments from the kind and profile.
@@ -374,10 +375,20 @@ func (s *Service) leaseLocked(paired *pairedEncoder, c capabilities) (RemoteJob,
 		return RemoteJob{}, false, ErrNoEncoder
 	}
 	i := -1
+	borrow := false
 	if s.lease == nil && !s.state.Paused {
 		i = slices.IndexFunc(s.state.Jobs, func(j Job) bool {
 			return j.State == "queued" && j.Encoder == "remote" && c.profiles[j.Profile]
 		})
+		// With no 4K job waiting, an encoder that names its protocol also
+		// takes local jobs, so both GPUs work through the queue. A legacy
+		// encoder stays on 4K jobs.
+		if i < 0 && c.protocol > 0 {
+			i = slices.IndexFunc(s.state.Jobs, func(j Job) bool {
+				return j.State == "queued" && j.Encoder == "" && j.Profile != Upscale && c.profiles[j.Profile]
+			})
+			borrow = i >= 0
+		}
 	}
 	changed := paired.Protocol != c.protocol || paired.Version != c.version
 	if i < 0 && !changed {
@@ -388,11 +399,15 @@ func (s *Service) leaseLocked(paired *pairedEncoder, c capabilities) (RemoteJob,
 	paired.Protocol, paired.Version = c.protocol, c.version
 	if i >= 0 {
 		s.state.Jobs[i].State = "running"
+		if borrow {
+			s.state.Jobs[i].Encoder, s.state.Jobs[i].Borrowed = "remote", true
+		}
 	}
 	if err := s.save(); err != nil {
 		paired.Protocol, paired.Version = oldProtocol, oldVersion
 		if i >= 0 {
 			s.state.Jobs[i].State = "queued"
+			s.state.Jobs[i].giveBack()
 		}
 		return RemoteJob{}, false, err
 	}

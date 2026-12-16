@@ -105,9 +105,22 @@ type Job struct {
 	FinishedAt  time.Time `json:"finishedAt,omitzero"`
 	Rescanned   bool      `json:"rescanned"`
 	// Encoder is "" for the local GPU, "remote" for a job that waits for the
-	// paired encoder, and "local" for a 4K job sent back to the local GPU.
+	// paired encoder, and "local" for a job sent back to the local GPU: a 4K
+	// job, or a borrowed job that the paired encoder couldn't finish.
 	Encoder string `json:"encoder,omitempty"`
+	// Borrowed marks a local job that the paired encoder took while it had
+	// no 4K job to do. Its Encoder is "remote" while it runs there. If it
+	// comes back unfinished, it returns to the local queue.
+	Borrowed bool `json:"borrowed,omitempty"`
 }
+
+// giveBack returns a borrowed job that didn't finish to the local queue.
+func (j *Job) giveBack() {
+	if j.Borrowed && j.State == "queued" {
+		j.Encoder, j.Borrowed = "", false
+	}
+}
+
 type View struct {
 	Paused    bool   `json:"paused"`
 	AutoAnime string `json:"autoAnime"`
